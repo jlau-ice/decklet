@@ -95,8 +95,23 @@ enum WindowAccess {
             AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementPerformAction(window, kAXRaiseAction as CFString)
             app.activate(options: [])
-            return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success ||
-                (attribute(window, kAXMainAttribute) as? Bool == true)
+            return raise(ref)
         }
+    }
+
+    private static func raise(_ ref: WindowRef) -> Bool {
+        guard key(of: ref.element) == ref.key else { return false }
+        return AXUIElementPerformAction(ref.element, kAXRaiseAction as CFString) == .success ||
+            (attribute(ref.element, kAXMainAttribute) as? Bool == true)
+    }
+
+    // During activation AppKit can restore the old key window after the
+    // initial raise. Never reactivate an app the user has already left.
+    static func confirmFocus(_ ref: WindowRef) {
+        guard NSRunningApplication(processIdentifier: ref.key.pid)?.isActive == true,
+              key(of: ref.element) == ref.key,
+              attribute(ref.element, kAXMainAttribute) as? Bool == false else { return }
+        AXUIElementSetAttributeValue(ref.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = raise(ref)
     }
 }

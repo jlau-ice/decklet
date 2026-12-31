@@ -100,7 +100,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
         }
     }
     @objc private func allowAX() {
-        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         openSettings("Privacy_Accessibility")
     }
     @objc private func allowScreen() {

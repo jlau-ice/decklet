@@ -66,7 +66,7 @@ final class HoverController {
             if timer != nil { reset() }
             return
         }
-        guard timer == nil, let screen = screenAtPointer(),
+        guard timer == nil, !busy, let screen = screenAtPointer(),
               NSEvent.mouseLocation.y - screen.frame.minY < 190,
               AXIsProcessTrusted() else { return }
         let now = clock
@@ -188,7 +188,10 @@ final class HoverController {
         Task {
             let ok = await Task.detached(priority: .userInitiated) { WindowAccess.perform(action, on: ref) }.value
             if !ok { NSSound.beep() }
-            if action == .close {
+            if action == .focus && ok {
+                try? await Task.sleep(nanoseconds: 110_000_000)
+                await Task.detached(priority: .userInitiated) { WindowAccess.confirmFocus(ref) }.value
+            } else if action == .close {
                 try? await Task.sleep(nanoseconds: 190_000_000)
                 if active?.pid == item.pid, panel.isVisible { showWindows(item, refresh: true) }
             }
