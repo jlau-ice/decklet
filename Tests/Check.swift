@@ -31,6 +31,17 @@ struct Check {
             if size.height > size.width { precondition(solo.frame.width < 145) }
             if size.width == 852 { precondition(solo.card.width == 210 && solo.card.height == 167) }
         }
+        // Magnification enabled, 43 pt tiles enlarged to 57, Dock depth 63.
+        let largeIcon = CGRect(x: 720, y: 19, width: 57, height: 57)
+        let workArea = CGRect(x: 0, y: 63, width: 1536, height: 930)
+        let bubble = CGRect(x: largeIcon.midX - 45, y: 70, width: 90, height: 31)
+        for count in [1, 3, 11] {
+            let layout = PreviewLayout(count: count, icon: largeIcon, screen: desktop, visible: workArea)
+            precondition(layout.frame.minY == 68 && layout.frame.contains(bubble))
+        }
+        let portrait = PreviewLayout(count: 1, icon: largeIcon, screen: desktop, visible: workArea,
+                                     windowSize: CGSize(width: 420, height: 760), dockLabelWidth: 155)
+        precondition(portrait.frame.width >= 191)
         for origin in [CGPoint.zero, CGPoint(x: -1440, y: 330), CGPoint(x: 1984, y: 36)] {
             let screen = CGRect(origin: origin, size: CGSize(width: 1440, height: 900))
             let visible = screen.insetBy(dx: 0, dy: 60)
@@ -40,8 +51,8 @@ struct Check {
                 for n in [1, 2, 5, 9, 16, 31] {
                     let layout = PreviewLayout(count: n, icon: icon, screen: screen, visible: visible)
                     precondition(visible.contains(layout.frame))
-                    precondition(layout.frame.minY - icon.maxY >= 32)
-                    precondition(HoverController.inGap(CGPoint(x: icon.midX, y: icon.maxY+4),
+                    precondition(layout.frame.minY == visible.minY + 3)
+                    precondition(HoverController.inGap(CGPoint(x: icon.midX, y: icon.maxY+1),
                                                        icon: icon, panel: layout.frame))
                     precondition(!HoverController.inGap(CGPoint(x: icon.midX, y: icon.minY),
                                                         icon: icon, panel: layout.frame))
@@ -119,6 +130,10 @@ struct Check {
         let icon = CGRect(x: screen.frame.midX - 30, y: screen.frame.minY, width: 60, height: 60)
         let layout = PreviewLayout(count: 2, icon: icon, screen: screen.frame, visible: screen.visibleFrame)
         panel.show(mapped, icon: NSApp.applicationIconImage, layout: layout)
+        let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
+        precondition(panel.level.rawValue == dockLevel + 1)
+        precondition(panel.level.rawValue < Int(CGWindowLevelForKey(.mainMenuWindow)))
+        print("PASS  preview above Dock and below system menus")
         var received = Set<WindowKey>()
         if CGPreflightScreenCaptureAccess() {
             await Thumbnails.load(keys: keys) { key, image in

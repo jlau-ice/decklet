@@ -8,13 +8,15 @@ struct PreviewLayout {
     static let padding: CGFloat = 6
     static let gap: CGFloat = 8
     static let caption: CGFloat = 23
-    static let labelClearance: CGFloat = 34
 
-    init(count: Int, icon: CGRect, screen: CGRect, visible: CGRect, windowSize: CGSize? = nil) {
+    init(count: Int, icon: CGRect, screen: CGRect, visible: CGRect,
+         windowSize: CGSize? = nil, dockLabelWidth: CGFloat = 0) {
         let edge = 2 * Self.padding
         let width = max(100, min(screen.width - 24, visible.width - 12))
-        // Leave the system's app-name bubble intact, including a small gap above it.
-        let bottom = max(visible.minY, icon.maxY) + Self.labelClearance
+        // AX includes padding above the painted Dock tile. Cover the name
+        // bubble, including its tail, without touching the Dock's click area.
+        let tilePadding = min(8, round(icon.height * 0.15))
+        let bottom = max(visible.minY + 3, icon.maxY - tilePadding)
         let room = max(90, visible.maxY - bottom - 12)
         let cols = max(1, min(count, 5, Int((width - edge + Self.gap) / 196)))
         columns = cols
@@ -30,6 +32,8 @@ struct PreviewLayout {
             h = min(maxHeight, min(144, max(84, round(w / aspect))))
             if count == 1 { w = min(w, max(121, round(h * aspect))) }
         }
+        // A narrow portrait preview must still span the Dock's name label.
+        if count == 1 { w = min(maxWidth, max(w, ceil(dockLabelWidth) + 36)) }
         card = CGSize(width: w, height: h + Self.caption)
         let totalWidth = edge + CGFloat(cols) * (w + Self.gap) - Self.gap
         let totalHeight = edge + CGFloat(shown) * (card.height + Self.gap) - Self.gap
@@ -65,9 +69,11 @@ final class PreviewPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isFloatingPanel = true
+        // isFloatingPanel resets level to .floating. Set it first, then place
+        // this preview immediately above the Dock, below system menus.
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         acceptsMouseMovedEvents = true
         animationBehavior = .none
         let surface = NSView()
