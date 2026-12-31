@@ -1,0 +1,221 @@
+import AppKit
+
+@MainActor
+final class HoverController {
+    private let panel = PreviewPanel()
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
+    private var timer: Timer?
+    private var probe: Task<Void, Never>?
+    private var listing: Task<Void, Never>?
+    private var images: Task<Void, Never>?
+    private var candidate: DockItem?
+    private var active: DockItem?
+    private var current: [WindowRef] = []
+    private var entered: TimeInterval = 0
+    private var lastInside: TimeInterval = 0
+    private var lastMove: TimeInterval = 0
+    private var lastPoint = CGPoint.zero
+    private var busy = false
+    private var enabled = false
+    private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    init() {
+        panel.onAction = { [weak self] action, ref in self?.perform(action, ref) }
+        NotificationCenter.default.addObserver(self, selector: #selector(reset),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification] {
+            workspace.addObserver(self, selector: #selector(reset), name: name, object: nil)
+        }
+        workspace.addObserver(self, selector: #selector(appExited(_:)),
+                              name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+    }
+
+    func setEnabled(_ value: Bool) {
+        guard value != enabled else { return }
+        enabled = value
+        if !value {
+            if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+            if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+            globalMonitor = nil
+            localMonitor = nil
+            reset()
+            return
+        }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                          .leftMouseDragged, .rightMouseDragged]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.handle(event)
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.handle(event)
+            return event
+        }
+    }
+
+    @objc private func appExited(_ note: Notification) {
+        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           app.processIdentifier == active?.pid || app.processIdentifier == candidate?.pid { reset() }
+    }
+
+    private func handle(_ event: NSEvent) {
+        if event.window === panel { return }
+        guard event.type == .mouseMoved, NSEvent.pressedMouseButtons == 0 else {
+            if timer != nil { reset() }
+            return
+        }
+        guard timer == nil, let screen = screenAtPointer(),
+              NSEvent.mouseLocation.y - screen.frame.minY < 190,
+              AXIsProcessTrusted() else { return }
+        let now = clock
+        lastMove = now
+        lastInside = now
+        let t = Timer(timeInterval: 0.04, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        t.tolerance = 0.006
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        tick()
+    }
+
+    private func screenAtPointer() -> NSScreen? {
+        let point = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(point) }
+    }
+
+    @objc private func tick() {
+        let now = clock
+        let point = NSEvent.mouseLocation
+        if point != lastPoint { lastPoint = point; lastMove = now }
+        if panel.isVisible, let active,
+           panel.frame.contains(point) || Self.inGap(point, icon: active.frame, panel: panel.frame) {
+            lastInside = now
+            candidate = nil
+            cancelProbe()
+            return
+        }
+        guard let screen = screenAtPointer(), point.y - screen.frame.minY < 190,
+              let top = NSScreen.screens.first?.frame.maxY else {
+            candidate = nil
+            cancelProbe()
+            if now - lastInside > 0.16 { reset() }
+            return
+        }
+        if panel.isVisible, let active, active.frame.contains(point), now - lastMove > 0.3 {
+            lastInside = now
+            return
+        }
+        if !panel.isVisible, now - lastMove > 0.8, listing == nil { reset(); return }
+        guard probe == nil, !busy else { return }
+        probe = Task {
+            let item = await Task.detached(priority: .userInitiated) { DockItem.at(point, top: top) }.value
+            guard !Task.isCancelled else { return }
+            probe = nil
+            let latest = NSEvent.mouseLocation
+            if let item, !item.frame.insetBy(dx: -3, dy: -3).contains(latest) { return }
+            if panel.isVisible && panel.frame.contains(latest) { return }
+            observe(item)
+        }
+    }
+
+    // A short bridge protects diagonal travel from the Dock into the cards.
+    static func inGap(_ point: CGPoint, icon: CGRect, panel: CGRect) -> Bool {
+        point.y >= icon.maxY - 2 && point.y < panel.minY &&
+            point.x >= min(icon.minX, panel.minX) && point.x <= max(icon.maxX, panel.maxX)
+    }
+
+    private func observe(_ item: DockItem?) {
+        let now = clock
+        guard let item else {
+            candidate = nil
+            if now - lastInside > 0.17, active != nil { reset() }
+            return
+        }
+        lastInside = now
+        if active?.pid == item.pid && active?.frame.intersects(item.frame) == true {
+            candidate = nil
+            return
+        }
+        if candidate?.pid != item.pid || candidate?.frame.intersects(item.frame) != true { entered = now }
+        candidate = item
+        guard now - entered >= (panel.isVisible ? 0.12 : 0.18) else { return }
+        candidate = nil
+        active = item
+        // Never leave another application's actionable cards under this icon.
+        panel.dismiss()
+        current = []
+        images?.cancel()
+        showWindows(item)
+    }
+
+    private func showWindows(_ item: DockItem, refresh: Bool = false) {
+        listing?.cancel()
+        listing = Task {
+            let refs = await Task.detached(priority: .userInitiated) {
+                WindowAccess.windows(pid: item.pid, appName: item.name)
+            }.value
+            guard !Task.isCancelled else { return }
+            listing = nil
+            let point = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(item.frame.center) }),
+                  !refs.isEmpty, let app = NSRunningApplication(processIdentifier: item.pid),
+                  item.frame.insetBy(dx: -4, dy: -4).contains(point) ||
+                    (refresh && (panel.frame.insetBy(dx: -6, dy: -12).contains(point))) else {
+                reset()
+                return
+            }
+            let layout = PreviewLayout(count: refs.count, icon: item.frame, screen: screen.frame, visible: screen.visibleFrame)
+            panel.show(refs, icon: app.icon, layout: layout, preserving: refresh)
+            lastInside = clock
+            current = refs
+            images?.cancel()
+            images = Task { [panel] in
+                await Thumbnails.load(keys: refs.map(\.key)) { key, image in
+                    guard !Task.isCancelled else { return }
+                    panel.display(image, for: key)
+                }
+            }
+        }
+    }
+
+    private func perform(_ action: WindowAction, _ ref: WindowRef) {
+        guard !busy, let item = active, item.pid == ref.key.pid,
+              current.contains(where: { $0.key == ref.key && CFEqual($0.element, ref.element) }) else { return }
+        if action == .focus { reset() }
+        busy = true
+        cancelProbe()
+        Task {
+            let ok = await Task.detached(priority: .userInitiated) { WindowAccess.perform(action, on: ref) }.value
+            if !ok { NSSound.beep() }
+            if action == .close {
+                try? await Task.sleep(nanoseconds: 190_000_000)
+                if active?.pid == item.pid, panel.isVisible { showWindows(item, refresh: true) }
+            }
+            busy = false
+        }
+    }
+
+    private func cancelProbe() {
+        probe?.cancel()
+        probe = nil
+    }
+
+    @objc private func reset() {
+        timer?.invalidate()
+        timer = nil
+        cancelProbe()
+        listing?.cancel()
+        listing = nil
+        images?.cancel()
+        images = nil
+        current = []
+        candidate = nil
+        active = nil
+        if panel.isVisible { panel.dismiss() }
+    }
+}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
+}

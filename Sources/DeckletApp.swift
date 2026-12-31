@@ -5,6 +5,7 @@ final class DeckletApp: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem!
     private lazy var setup = SetupWindow()
     private let toggle = NSMenuItem(title: "暂停预览", action: #selector(togglePreview), keyEquivalent: "")
+    private let hover = HoverController()
     private var paused = false
 
     static func main() {
@@ -31,6 +32,7 @@ final class DeckletApp: NSObject, NSApplicationDelegate {
     }
 
     private func updateStatus() {
+        hover.setEnabled(!paused)
         let symbol = paused ? "pause.circle" : "macwindow.on.rectangle"
         status.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Decklet")
             ?? NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: "Decklet")

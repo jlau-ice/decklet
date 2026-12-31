@@ -1,0 +1,102 @@
+import AppKit
+import ApplicationServices
+
+struct WindowKey: Hashable {
+    let pid: pid_t
+    let number: CGWindowID
+}
+
+struct WindowRef {
+    let key: WindowKey
+    let element: AXUIElement
+    let title: String
+    let minimized: Bool
+    let closable: Bool
+}
+
+enum WindowAction { case focus, close }
+
+// Keep AX calls to other processes off the AppKit thread. A hung application
+// must not prevent the pointer from moving to the next icon.
+enum WindowAccess {
+    private typealias WindowNumber = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    // macOS does not expose an AX attribute for the CG window number. Resolve
+    // this symbol at runtime and never guess from a title or a list index.
+    private static let windowNumber: WindowNumber? = {
+        guard let address = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else { return nil }
+        return unsafeBitCast(address, to: WindowNumber.self)
+    }()
+    static var available: Bool { windowNumber != nil }
+
+    static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
+        return result
+    }
+
+    static func child(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let raw = attribute(element, name), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+        return (raw as! AXUIElement)
+    }
+
+    static func key(of element: AXUIElement) -> WindowKey? {
+        var pid: pid_t = 0
+        var number: CGWindowID = 0
+        guard AXUIElementGetPid(element, &pid) == .success,
+              windowNumber?(element, &number) == .success, number != 0 else { return nil }
+        return WindowKey(pid: pid, number: number)
+    }
+
+    private static func closeButton(_ window: AXUIElement) -> AXUIElement? {
+        guard let button = child(window, kAXCloseButtonAttribute),
+              attribute(button, kAXEnabledAttribute) as? Bool != false else { return nil }
+        return button
+    }
+
+    static func windows(pid: pid_t, appName: String) -> [WindowRef] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        guard let list = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        var result: [WindowRef] = []
+        var seen = Set<WindowKey>()
+        for window in list {
+            if Task.isCancelled { return [] }
+            AXUIElementSetMessagingTimeout(window, 0.2)
+            guard let key = key(of: window), key.pid == pid, seen.insert(key).inserted else { continue }
+            let role = attribute(window, kAXSubroleAttribute) as? String
+            let canClose = closeButton(window) != nil
+            guard role == kAXStandardWindowSubrole || role == kAXDialogSubrole ||
+                    ((role == nil || role == "AXUnknown") && canClose) else { continue }
+            let title = (attribute(window, kAXTitleAttribute) as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let minimized = attribute(window, kAXMinimizedAttribute) as? Bool ?? false
+            result.append(WindowRef(key: key, element: window,
+                                    title: title.isEmpty ? "\(appName) · \(result.count + 1)" : title,
+                                    minimized: minimized, closable: canClose))
+        }
+        return result
+    }
+
+    // Revalidate the exact AX object on mouse-up. If the user closed the
+    // original window elsewhere, doing nothing is safer than retargeting.
+    static func perform(_ action: WindowAction, on ref: WindowRef) -> Bool {
+        let window = ref.element
+        guard key(of: window) == ref.key else { return false }
+        switch action {
+        case .close:
+            guard ref.closable, let button = closeButton(window), key(of: window) == ref.key else { return false }
+            return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+        case .focus:
+            guard let app = NSRunningApplication(processIdentifier: ref.key.pid), !app.isTerminated else { return false }
+            if app.isHidden { app.unhide() }
+            if attribute(window, kAXMinimizedAttribute) as? Bool == true {
+                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            app.activate(options: [])
+            return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success ||
+                (attribute(window, kAXMainAttribute) as? Bool == true)
+        }
+    }
+}
