@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/images/decklet.png" width="100" alt=""><br>
+  <img src="docs/images/decklet.png" width="88" alt=""><br>
   Decklet
 </h1>
 
