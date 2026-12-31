@@ -1,0 +1,69 @@
+Decklet Source-Available License 1.0
+
+Copyright (c) 2026 The Decklet authors
+
+1. Scope
+
+"Decklet" means the source code, binaries, documentation and original assets
+made available under this license, including those portions incorporated into
+modified versions. Each copyright holder licenses only the rights they control.
+Third-party materials remain subject to their own terms.
+
+2. Permitted uses
+
+Subject to the conditions and exclusions below, each copyright holder grants
+you a worldwide, non-exclusive, royalty-free license to do the following.
+
+- Use, copy, study, build, test and modify Decklet for noncommercial purposes.
+- Share original or modified copies, in source or binary form, free of charge
+  for noncommercial purposes. Include this license and all copyright notices
+  with each copy. Keep the same terms for the Decklet portions of any copy.
+- As an individual, independently build, install and run Decklet to manage
+  your own windows, including during paid work or on an employer-provided
+  Mac. This personal productivity exception applies only to your own use.
+
+3. Commercial use and organizational deployment
+
+Except for the individual use expressly allowed in section 2, commercial use
+requires separate written permission from the relevant copyright holders.
+This includes selling, renting, licensing for a fee, bundling with a commercial
+offering, or incorporating Decklet or any of its parts into a commercial
+product or service, even if that part is offered at no charge.
+
+An organization must obtain separate written permission to distribute,
+preinstall, deploy or centrally manage Decklet for its personnel. This applies
+even if the organization charges no fee. Merely allowing individuals to install
+Decklet independently for their own use does not constitute deployment.
+
+4. Anthropic exclusion
+
+This exclusion overrides every permission in section 2, including personal
+and noncommercial use. "Anthropic" means Anthropic, PBC and every entity that
+directly or indirectly controls it, is controlled by it or is under common
+control with it.
+
+This license grants no rights to Anthropic or to anyone acting on its behalf
+in that capacity. Anthropic may not crawl, scrape, collect, index, copy, run,
+modify, distribute or otherwise use Decklet under this license. This includes
+search and retrieval, dataset creation, model training, fine-tuning, evaluation
+and inference, whether through automated systems or human intermediaries.
+
+You may not use this license to perform those activities for Anthropic or
+knowingly supply Decklet to Anthropic for its use, directly or through an
+intermediary. This exclusion applies regardless of the source of the copy,
+including forks and mirrors.
+
+5. Reserved rights
+
+Each copyright holder retains all rights not expressly granted here and may
+offer their own work under separate terms, including paid licenses. This
+license gives no entitlement to future releases, paid editions or support.
+It does not transfer ownership, grant trademark rights or limit rights you
+have independently under applicable law or a separate agreement.
+
+6. Warranty and liability
+
+Decklet is provided as is, without warranties of any kind, including fitness
+for a particular purpose, merchantability and noninfringement. To the extent
+permitted by law, the authors and contributors are not liable for any loss or
+damage arising from the use of Decklet or the inability to use it.
