@@ -21,6 +21,15 @@ struct Check {
     }
 
     @MainActor static func verifyLayout() {
+        let desktop = CGRect(x: 0, y: 0, width: 1536, height: 1024)
+        let item = CGRect(x: 600, y: 0, width: 48, height: 48)
+        for size in [CGSize(width: 852, height: 584), CGSize(width: 1920, height: 1080),
+                     CGSize(width: 420, height: 760), CGSize(width: 1300, height: 400)] {
+            let solo = PreviewLayout(count: 1, icon: item, screen: desktop, visible: desktop, windowSize: size)
+            precondition(solo.frame.width <= 228 && solo.frame.height <= 179)
+            if size.height > size.width { precondition(solo.frame.width < 145) }
+            if size.width == 852 { precondition(solo.card.width == 210 && solo.card.height == 167) }
+        }
         for origin in [CGPoint.zero, CGPoint(x: -1440, y: 330), CGPoint(x: 1984, y: 36)] {
             let screen = CGRect(origin: origin, size: CGSize(width: 1440, height: 900))
             let visible = screen.insetBy(dx: 0, dy: 60)
@@ -30,13 +39,13 @@ struct Check {
                 for n in [1, 2, 5, 9, 16, 31] {
                     let layout = PreviewLayout(count: n, icon: icon, screen: screen, visible: visible)
                     precondition(visible.contains(layout.frame))
-                    precondition(layout.frame.minY > icon.maxY)
+                    precondition(layout.frame.minY - icon.maxY >= 32)
                     precondition(HoverController.inGap(CGPoint(x: icon.midX, y: icon.maxY+4),
                                                        icon: icon, panel: layout.frame))
                     precondition(!HoverController.inGap(CGPoint(x: icon.midX, y: icon.minY),
                                                         icon: icon, panel: layout.frame))
                     for i in 0..<n {
-                        precondition(layout.rect(i).maxX + 20 <= layout.frame.width)
+                        precondition(layout.rect(i).maxX + 2 * PreviewLayout.padding <= layout.frame.width)
                         if i > 0 { precondition(!layout.rect(i-1).intersects(layout.rect(i))) }
                     }
                 }
@@ -95,10 +104,15 @@ struct Check {
         let view = panel.scroll.documentView!
         var calls: [(WindowAction,WindowKey)] = []
         panel.onAction = { calls.append(($0, $1.key)) }
-        func click(_ x: CGFloat, _ y: CGFloat, index: Int, drag: CGFloat = 0) {
+        func click(_ x: CGFloat, _ y: CGFloat, index: Int, drag: CGFloat = 0, hover: Bool = true) {
             let rect = layout.rect(index)
             let local = CGPoint(x: rect.minX+x, y: rect.minY+y)
             let point = view.convert(local, to: nil)
+            if hover {
+                let move = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+                view.subviews[index].mouseMoved(with: move)
+            }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: point.x+(type == .leftMouseUp ? drag : 0), y: point.y),
                         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
@@ -106,14 +120,24 @@ struct Check {
                 panel.sendEvent(event)
             }
         }
+        click(14, 14, index: 0, hover: false)
+        precondition(calls.isEmpty, "An invisible button must not close a window")
         click(100, 80, index: 0)
-        click(22, 22, index: 1)
-        click(22, 22, index: 0, drag: 75)
+        click(14, 14, index: 1)
+        click(14, 14, index: 0, drag: 75)
         precondition(calls.count == 2 && calls[0].0 == .focus && calls[0].1 == keys[0] &&
                      calls[1].0 == .close && calls[1].1 == keys[1], "Card hit testing mismatch")
         precondition(!panel.isKeyWindow && !panel.canBecomeKey)
         print("PASS  simulated AppKit mouse events, same title, focus A / close B / cancel drag")
         panel.dismiss()
+        // Establish a deterministic starting window. An accessory test runner
+        // launched from a shell may otherwise remain in the background.
+        NSApp.activate()
+        pair[1].makeKeyAndOrderFront(nil)
+        for _ in 0..<20 where !NSApp.isActive || !pair[1].isKeyWindow {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        precondition(pair[1].orderedIndex < pair[0].orderedIndex)
         let a = mapped[0], b = mapped[1]
         precondition(a.key.pid == getpid() && b.key.pid == getpid())
         // Same-process AX calls run NSWindow methods synchronously.

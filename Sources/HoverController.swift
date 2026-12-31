@@ -165,7 +165,9 @@ final class HoverController {
                 reset()
                 return
             }
-            let layout = PreviewLayout(count: refs.count, icon: item.frame, screen: screen.frame, visible: screen.visibleFrame)
+            let tallest = refs.compactMap(\.size).max { $0.height / $0.width < $1.height / $1.width }
+            let layout = PreviewLayout(count: refs.count, icon: item.frame, screen: screen.frame,
+                                       visible: screen.visibleFrame, windowSize: tallest)
             panel.show(refs, icon: app.icon, layout: layout, preserving: refresh)
             lastInside = clock
             current = refs

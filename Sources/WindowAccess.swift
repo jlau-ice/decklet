@@ -12,6 +12,7 @@ struct WindowRef {
     let title: String
     let minimized: Bool
     let closable: Bool
+    var size: CGSize?
 }
 
 enum WindowAction { case focus, close }
@@ -73,6 +74,14 @@ enum WindowAccess {
             result.append(WindowRef(key: key, element: window,
                                     title: title.isEmpty ? "\(appName) · \(result.count + 1)" : title,
                                     minimized: minimized, closable: canClose))
+        }
+        for i in result.indices {
+            guard let value = attribute(result[i].element, kAXSizeAttribute),
+                  CFGetTypeID(value) == AXValueGetTypeID() else { continue }
+            var size = CGSize.zero
+            if AXValueGetValue(value as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 {
+                result[i].size = size
+            }
         }
         return result
     }
