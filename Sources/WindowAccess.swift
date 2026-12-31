@@ -75,6 +75,7 @@ enum WindowAccess {
                                     title: title.isEmpty ? "\(appName) · \(result.count + 1)" : title,
                                     minimized: minimized, closable: canClose))
         }
+        result = independentWindows(result)
         for i in result.indices {
             guard let value = attribute(result[i].element, kAXSizeAttribute),
                   CFGetTypeID(value) == AXValueGetTypeID() else { continue }
@@ -84,6 +85,36 @@ enum WindowAccess {
             }
         }
         return result
+    }
+
+    // When a native tab group is minimized, AX can expose every tab as a
+    // minimized window. Only the selected tab still belongs to a Space.
+    // A minimized standalone window keeps its Space, even on another desktop.
+    private static func independentWindows(_ windows: [WindowRef]) -> [WindowRef] {
+        let minimized = windows.filter(\.minimized)
+        guard minimized.count > 1 else { return windows }
+        let inactive = inactiveTabs(in: minimized.map { $0.key.number })
+        return windows.filter { !$0.minimized || !inactive.contains($0.key.number) }
+    }
+
+    private typealias Connection = @convention(c) () -> Int32
+    private typealias CopySpaces = @convention(c) (Int32, UInt32, CFArray) -> Unmanaged<CFArray>?
+    static func inactiveTabs(in ids: [CGWindowID]) -> Set<CGWindowID> {
+        let handle = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let connect = dlsym(handle, "SLSMainConnectionID"),
+              let copy = dlsym(handle, "SLSCopySpacesForWindows") else { return [] }
+        let connection = unsafeBitCast(connect, to: Connection.self)()
+        let spaces = unsafeBitCast(copy, to: CopySpaces.self)
+        let allSpaces: UInt32 = 0x7
+        var inactive = Set<CGWindowID>()
+        for id in ids {
+            guard let list = spaces(connection, allSpaces, [id] as CFArray)?.takeRetainedValue()
+            else { return [] }
+            if CFArrayGetCount(list) == 0 { inactive.insert(id) }
+        }
+        // Fail open while the WindowServer is updating a group, or if the
+        // private lookup stops supplying usable membership on a newer OS.
+        return inactive.count < ids.count ? inactive : []
     }
 
     // Revalidate the exact AX object on mouse-up. If the user closed the

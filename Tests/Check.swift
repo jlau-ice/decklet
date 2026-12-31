@@ -11,6 +11,7 @@ struct Check {
         if CommandLine.arguments.contains("--desktop") {
             NSApp.setActivationPolicy(.accessory)
             Task { @MainActor in
+                await testTabGroups()
                 await testWindows()
                 NSApp.stop(nil)
                 NSApp.postEvent(NSEvent.otherEvent(with: .applicationDefined, location: .zero,
@@ -51,6 +52,44 @@ struct Check {
                 }
             }
         }
+    }
+
+    @MainActor static func testTabGroups() async {
+        guard let origin = NSScreen.main?.visibleFrame.origin else { fatalError("No screen") }
+        let items = (0..<4).map { _ in
+            let w = NSWindow(contentRect: NSRect(x: origin.x + 60, y: origin.y + 80, width: 400, height: 230),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+            w.title = "Decklet · 分组测试"
+            w.tabbingMode = .disallowed
+            w.isReleasedWhenClosed = false
+            w.orderFrontRegardless()
+            w.tabbingMode = .automatic
+            return w
+        }
+        defer { items.forEach { $0.close() } }
+        let ids = items.map { CGWindowID($0.windowNumber) }
+        func check(_ expected: [Int], minimized: Bool = false) async {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            let refs = WindowAccess.windows(pid: getpid(), appName: "测试").filter { ids.contains($0.key.number) }
+            precondition(Set(refs.map { $0.key.number }) == Set(expected.map { ids[$0] }))
+            precondition(refs.allSatisfy { $0.minimized == minimized })
+        }
+        await check([0,1,2,3])
+        items[0].addTabbedWindow(items[1], ordered: .above)
+        items[0].addTabbedWindow(items[2], ordered: .above)
+        items[0].tabGroup?.selectedWindow = items[2]
+        await check([2,3])
+        items[2].miniaturize(nil)
+        items[3].miniaturize(nil)
+        await check([2,3], minimized: true)
+        precondition(WindowAccess.inactiveTabs(in: ids) == Set([ids[0], ids[1]]))
+        items[2].deminiaturize(nil)
+        items[3].deminiaturize(nil)
+        items[0].tabGroup?.removeWindow(items[0])
+        items[0].orderFrontRegardless()
+        await check([0,2,3])
+        print("PASS  native tabs, same-frame independent windows, minimize, restore and detach")
     }
 
     @MainActor static func testWindows() async {
@@ -108,11 +147,10 @@ struct Check {
             let rect = layout.rect(index)
             let local = CGPoint(x: rect.minX+x, y: rect.minY+y)
             let point = view.convert(local, to: nil)
-            if hover {
-                let move = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
-                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
-                view.subviews[index].mouseMoved(with: move)
-            }
+            let move = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+            let card = view.subviews.first { $0.frame == rect }!
+            if hover { card.mouseMoved(with: move) } else { card.mouseExited(with: move) }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: point.x+(type == .leftMouseUp ? drag : 0), y: point.y),
                         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
@@ -130,15 +168,14 @@ struct Check {
         precondition(!panel.isKeyWindow && !panel.canBecomeKey)
         print("PASS  simulated AppKit mouse events, same title, focus A / close B / cancel drag")
         panel.dismiss()
-        // Establish a deterministic starting window. An accessory test runner
-        // launched from a shell may otherwise remain in the background.
+        // Select the actual back window. The OS can choose either fixture
+        // as the front window when it activates an accessory process.
         NSApp.activate()
-        pair[1].makeKeyAndOrderFront(nil)
-        for _ in 0..<20 where !NSApp.isActive || !pair[1].isKeyWindow {
-            try? await Task.sleep(nanoseconds: 40_000_000)
-        }
-        precondition(pair[1].orderedIndex < pair[0].orderedIndex)
-        let a = mapped[0], b = mapped[1]
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let back = pair[0].orderedIndex > pair[1].orderedIndex ? 0 : 1
+        let front = 1 - back
+        precondition(pair[front].orderedIndex < pair[back].orderedIndex)
+        let a = mapped[back], b = mapped[front]
         precondition(a.key.pid == getpid() && b.key.pid == getpid())
         // Same-process AX calls run NSWindow methods synchronously.
         let wrong = WindowRef(key: a.key, element: b.element, title: a.title, minimized: false, closable: true)
@@ -147,11 +184,11 @@ struct Check {
         try? await Task.sleep(nanoseconds: 110_000_000)
         WindowAccess.confirmFocus(a)
         try? await Task.sleep(nanoseconds: 200_000_000)
-        precondition(pair[0].orderedIndex < pair[1].orderedIndex && (!NSApp.isActive || pair[0].isKeyWindow))
-        print("PASS  actual AX focus, first window in front")
+        precondition(pair[back].orderedIndex < pair[front].orderedIndex && (!NSApp.isActive || pair[back].isKeyWindow))
+        print("PASS  actual AX focus brought the back window to front")
         precondition(WindowAccess.perform(.close, on: b))
         try? await Task.sleep(nanoseconds: 180_000_000)
-        precondition(pair[0].isVisible && !pair[1].isVisible)
-        print("PASS  actual AX close of second window only, stale identity refused")
+        precondition(pair[back].isVisible && !pair[front].isVisible)
+        print("PASS  actual AX close of nonfocused window only, stale identity refused")
     }
 }
