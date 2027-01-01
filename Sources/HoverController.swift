@@ -56,8 +56,9 @@ final class HoverController {
     }
 
     @objc private func appExited(_ note: Notification) {
-        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-           app.processIdentifier == active?.pid || app.processIdentifier == candidate?.pid { reset() }
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        if app == active?.app || app == candidate?.app ||
+           current.contains(where: { $0.key.pid == app.processIdentifier }) { reset() }
     }
 
     private func handle(_ event: NSEvent) {
@@ -133,11 +134,11 @@ final class HoverController {
             return
         }
         lastInside = now
-        if active?.pid == item.pid && active?.frame.intersects(item.frame) == true {
+        if active?.app == item.app && active?.frame.intersects(item.frame) == true {
             candidate = nil
             return
         }
-        if candidate?.pid != item.pid || candidate?.frame.intersects(item.frame) != true { entered = now }
+        if candidate?.app != item.app || candidate?.frame.intersects(item.frame) != true { entered = now }
         candidate = item
         guard now - entered >= (panel.isVisible ? 0.12 : 0.18) else { return }
         candidate = nil
@@ -153,13 +154,13 @@ final class HoverController {
         listing?.cancel()
         listing = Task {
             let refs = await Task.detached(priority: .userInitiated) {
-                WindowAccess.windows(pid: item.pid, appName: item.name)
+                WindowAccess.windows(for: item.app, appName: item.name)
             }.value
             guard !Task.isCancelled else { return }
             listing = nil
             let point = NSEvent.mouseLocation
             guard let screen = NSScreen.screens.first(where: { $0.frame.contains(item.frame.center) }),
-                  !refs.isEmpty, let app = NSRunningApplication(processIdentifier: item.pid),
+                  !refs.isEmpty, !item.app.isTerminated,
                   item.frame.insetBy(dx: -4, dy: -4).contains(point) ||
                     (refresh && (panel.frame.insetBy(dx: -6, dy: -12).contains(point))) else {
                 reset()
@@ -169,7 +170,7 @@ final class HoverController {
             let labelWidth = (item.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14)]).width
             let layout = PreviewLayout(count: refs.count, icon: item.frame, screen: screen.frame,
                                        visible: screen.visibleFrame, windowSize: tallest, dockLabelWidth: labelWidth)
-            panel.show(refs, icon: app.icon, layout: layout, preserving: refresh)
+            panel.show(refs, icon: item.app.icon, layout: layout, preserving: refresh)
             lastInside = clock
             current = refs
             images?.cancel()
@@ -183,20 +184,22 @@ final class HoverController {
     }
 
     private func perform(_ action: WindowAction, _ ref: WindowRef) {
-        guard !busy, let item = active, item.pid == ref.key.pid,
+        guard !busy, let item = active,
               current.contains(where: { $0.key == ref.key && CFEqual($0.element, ref.element) }) else { return }
         if action == .focus { reset() }
         busy = true
         cancelProbe()
         Task {
-            let ok = await Task.detached(priority: .userInitiated) { WindowAccess.perform(action, on: ref) }.value
+            let ok = await Task.detached(priority: .userInitiated) {
+                WindowAccess.perform(action, on: ref, for: item.app)
+            }.value
             if !ok { NSSound.beep() }
             if action == .focus && ok {
                 try? await Task.sleep(nanoseconds: 110_000_000)
-                await Task.detached(priority: .userInitiated) { WindowAccess.confirmFocus(ref) }.value
+                await Task.detached(priority: .userInitiated) { WindowAccess.confirmFocus(ref, for: item.app) }.value
             } else if action == .close {
                 try? await Task.sleep(nanoseconds: 190_000_000)
-                if active?.pid == item.pid, panel.isVisible { showWindows(item, refresh: true) }
+                if active?.app == item.app, panel.isVisible { showWindows(item, refresh: true) }
             }
             busy = false
         }

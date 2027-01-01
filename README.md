@@ -33,7 +33,7 @@
 
 ## 安装试用
 
-**0.2.1 内测版** 需要 macOS 14 或更高版本。内测 DMG 同时包含 Apple 芯片和 Intel 版本。Apple 芯片版已实机试用，Intel 版已通过构建和签名校验，尚待真机验证。
+**0.2.2 内测版** 需要 macOS 14 或更高版本。内测 DMG 同时包含 Apple 芯片和 Intel 版本。Apple 芯片版已实机试用，Intel 版已通过构建和签名校验，尚待真机验证。
 
 如果你已收到内测包，按下面三步安装。手上只有源码的话，可以直接 [从源码构建](#从源码构建)。
 
@@ -102,12 +102,16 @@ Tests/run.sh --desktop
 
 第二条需要图形桌面会话。它会创建临时测试窗口，模拟鼠标操作，验证同名窗口的切换、关闭、标签页合并和最小化恢复。测试进程有录屏权限时，还会核对真实缩略图的颜色和窗口编号。
 
+打开 Steam 主窗口后，可用 `Tests/run.sh --steam` 只读检查主进程和内嵌辅助进程的窗口归属。测试进程有辅助功能权限时，才会同时核对实际的辅助功能窗口列表。
+
 </details>
 
 <details>
 <summary><strong>窗口识别与系统兼容性</strong></summary>
 
-[WindowAccess.swift](Sources/WindowAccess.swift) 使用进程 ID 和窗口编号匹配辅助功能对象与 ScreenCaptureKit 窗口。无法确认身份时会跳过该窗口。关闭操作通过原生关闭按钮完成，不发送 ⌘W，也不会强制退出应用。
+[WindowAccess.swift](Sources/WindowAccess.swift) 使用进程 ID 和窗口编号匹配辅助功能对象与 ScreenCaptureKit 窗口。如果 macOS 没有返回有效的应用进程号，Decklet 会从系统窗口列表反查，并要求结果唯一。对于 Steam 这类由内嵌辅助进程承载界面的应用，Decklet 会核对父子进程关系、应用包路径和标识，再按实际窗口所属的进程生成预览。
+
+无法确认身份时会跳过该窗口。关闭操作通过原生关闭按钮完成，不发送 ⌘W，也不会强制退出应用。
 
 窗口识别和最小化标签分组依赖动态加载的非公开接口 `_AXUIElementGetWindow`、`SLSMainConnectionID` 和 `SLSCopySpacesForWindows`。桌面归属不可用时会保留原窗口列表。升级 macOS 后需要重新验证这些行为。
 

@@ -6,9 +6,14 @@ struct Check {
     @MainActor static func main() {
         let _ = NSApplication.shared
         precondition(WindowAccess.available)
+        precondition(WindowAccess.windows(pid: -1, appName: "invalid").isEmpty)
         verifyLayout()
         print("PASS  placement, grid, edge clamping, safe pointer path")
+        if CommandLine.arguments.contains("--steam") {
+            verifySteam()
+        }
         if CommandLine.arguments.contains("--desktop") {
+            verifyOwners()
             NSApp.setActivationPolicy(.accessory)
             Task { @MainActor in
                 await testTabGroups()
@@ -18,6 +23,48 @@ struct Check {
                     modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)!, atStart: false)
             }
             NSApp.run()
+        }
+    }
+
+    @MainActor static func verifyOwners() {
+        let app = NSRunningApplication.current
+        let pid = getpid()
+        precondition(WindowOwners.processID(for: app) == pid)
+        precondition(WindowOwners.uniqueOwner(of: app, among: [-1, 0]) == nil)
+        precondition(WindowOwners.uniqueOwner(of: app, among: [-1, 0, pid, pid]) == pid)
+        precondition(WindowOwners.owns(pid, app: app))
+        precondition(!WindowOwners.owns(-1, app: app))
+        if let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
+            precondition(!WindowOwners.owns(pid, app: dock))
+            precondition(WindowOwners.uniqueOwner(of: dock, among: [pid]) == nil)
+        }
+        print("PASS  PID recovery, duplicate owners, invalid and unrelated processes")
+    }
+
+    // Read-only integration check. No activation, closing, or screenshot output.
+    @MainActor static func verifySteam() {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.valvesoftware.steam")
+        guard running.count == 1, let app = running.first, let pid = WindowOwners.processID(for: app) else {
+            fatalError("Start Steam and open its main window first")
+        }
+        let helpers = WindowOwners.helpers(of: app, pid: pid)
+        precondition(pid > 0 && !helpers.isEmpty)
+        precondition(WindowOwners.uniqueOwner(of: app, among: helpers + [pid, pid]) == pid)
+        let keys = WindowOwners.helperWindows(pids: Set(helpers))
+        precondition(!keys.isEmpty, "No eligible Steam helper window")
+        for key in keys {
+            precondition(key.pid != pid && WindowOwners.owns(key.pid, app: app))
+            if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+                precondition(!WindowOwners.owns(key.pid, app: finder))
+            }
+        }
+        print("PASS  verified Steam process and embedded window owners, candidate count", keys.count)
+        if AXIsProcessTrusted() {
+            let refs = WindowAccess.windows(for: app, appName: "Steam")
+            precondition(refs.contains { keys.contains($0.key) })
+            print("PASS  matched Steam AX windows to their actual owner")
+        } else {
+            print("SKIP  Steam AX enumeration needs accessibility permission for the test runner")
         }
     }
 
@@ -195,13 +242,17 @@ struct Check {
         // Same-process AX calls run NSWindow methods synchronously.
         let wrong = WindowRef(key: a.key, element: b.element, title: a.title, minimized: false, closable: true)
         precondition(!WindowAccess.perform(.close, on: wrong))
-        precondition(WindowAccess.perform(.focus, on: a))
+        if let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
+            precondition(!WindowAccess.perform(.close, on: b, for: dock))
+            precondition(pair[front].isVisible)
+        }
+        precondition(WindowAccess.perform(.focus, on: a, for: .current))
         try? await Task.sleep(nanoseconds: 110_000_000)
-        WindowAccess.confirmFocus(a)
+        WindowAccess.confirmFocus(a, for: .current)
         try? await Task.sleep(nanoseconds: 200_000_000)
         precondition(pair[back].orderedIndex < pair[front].orderedIndex && (!NSApp.isActive || pair[back].isKeyWindow))
         print("PASS  actual AX focus brought the back window to front")
-        precondition(WindowAccess.perform(.close, on: b))
+        precondition(WindowAccess.perform(.close, on: b, for: .current))
         try? await Task.sleep(nanoseconds: 180_000_000)
         precondition(pair[back].isVisible && !pair[front].isVisible)
         print("PASS  actual AX close of nonfocused window only, stale identity refused")

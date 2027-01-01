@@ -54,7 +54,23 @@ enum WindowAccess {
         return button
     }
 
+    static func windows(for app: NSRunningApplication, appName: String) -> [WindowRef] {
+        guard let pid = WindowOwners.processID(for: app), pid != getpid() else { return [] }
+        var result = windows(pid: pid, appName: appName)
+        guard !Task.isCancelled else { return [] }
+        let helpers = WindowOwners.helpers(of: app, pid: pid)
+        guard !helpers.isEmpty else { return result }
+        let eligible = WindowOwners.helperWindows(pids: Set(helpers))
+        for helper in helpers {
+            guard !Task.isCancelled else { return [] }
+            let refs = windows(pid: helper, appName: appName)
+            result += refs.filter { eligible.contains($0.key) || $0.minimized }
+        }
+        return result
+    }
+
     static func windows(pid: pid_t, appName: String) -> [WindowRef] {
+        guard pid > 0 else { return [] }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
         guard let list = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
@@ -99,18 +115,22 @@ enum WindowAccess {
 
     private typealias Connection = @convention(c) () -> Int32
     private typealias CopySpaces = @convention(c) (Int32, UInt32, CFArray) -> Unmanaged<CFArray>?
-    static func inactiveTabs(in ids: [CGWindowID]) -> Set<CGWindowID> {
+    static func hasSpace(_ id: CGWindowID) -> Bool? {
         let handle = UnsafeMutableRawPointer(bitPattern: -2)
         guard let connect = dlsym(handle, "SLSMainConnectionID"),
-              let copy = dlsym(handle, "SLSCopySpacesForWindows") else { return [] }
+              let copy = dlsym(handle, "SLSCopySpacesForWindows") else { return nil }
         let connection = unsafeBitCast(connect, to: Connection.self)()
         let spaces = unsafeBitCast(copy, to: CopySpaces.self)
         let allSpaces: UInt32 = 0x7
+        guard let list = spaces(connection, allSpaces, [id] as CFArray)?.takeRetainedValue() else { return nil }
+        return CFArrayGetCount(list) > 0
+    }
+
+    static func inactiveTabs(in ids: [CGWindowID]) -> Set<CGWindowID> {
         var inactive = Set<CGWindowID>()
         for id in ids {
-            guard let list = spaces(connection, allSpaces, [id] as CFArray)?.takeRetainedValue()
-            else { return [] }
-            if CFArrayGetCount(list) == 0 { inactive.insert(id) }
+            guard let assigned = hasSpace(id) else { return [] }
+            if !assigned { inactive.insert(id) }
         }
         // Fail open while the WindowServer is updating a group, or if the
         // private lookup stops supplying usable membership on a newer OS.
@@ -119,7 +139,9 @@ enum WindowAccess {
 
     // Revalidate the exact AX object on mouse-up. If the user closed the
     // original window elsewhere, doing nothing is safer than retargeting.
-    static func perform(_ action: WindowAction, on ref: WindowRef) -> Bool {
+    static func perform(_ action: WindowAction, on ref: WindowRef,
+                        for dockApp: NSRunningApplication? = nil) -> Bool {
+        if let dockApp, !WindowOwners.owns(ref.key.pid, app: dockApp) { return false }
         let window = ref.element
         guard key(of: window) == ref.key else { return false }
         switch action {
@@ -127,7 +149,7 @@ enum WindowAccess {
             guard ref.closable, let button = closeButton(window), key(of: window) == ref.key else { return false }
             return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
         case .focus:
-            guard let app = NSRunningApplication(processIdentifier: ref.key.pid), !app.isTerminated else { return false }
+            guard let app = dockApp ?? NSRunningApplication(processIdentifier: ref.key.pid), !app.isTerminated else { return false }
             if app.isHidden { app.unhide() }
             if attribute(window, kAXMinimizedAttribute) as? Bool == true {
                 AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -147,8 +169,9 @@ enum WindowAccess {
 
     // During activation AppKit can restore the old key window after the
     // initial raise. Never reactivate an app the user has already left.
-    static func confirmFocus(_ ref: WindowRef) {
-        guard NSRunningApplication(processIdentifier: ref.key.pid)?.isActive == true,
+    static func confirmFocus(_ ref: WindowRef, for dockApp: NSRunningApplication? = nil) {
+        if let dockApp, !WindowOwners.owns(ref.key.pid, app: dockApp) { return }
+        guard dockApp?.isActive == true || NSRunningApplication(processIdentifier: ref.key.pid)?.isActive == true,
               key(of: ref.element) == ref.key,
               attribute(ref.element, kAXMainAttribute) as? Bool == false else { return }
         AXUIElementSetAttributeValue(ref.element, kAXMainAttribute as CFString, kCFBooleanTrue)

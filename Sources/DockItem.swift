@@ -1,7 +1,7 @@
 import AppKit
 
 struct DockItem {
-    let pid: pid_t
+    let app: NSRunningApplication
     let name: String
     let frame: CGRect
 
@@ -27,8 +27,8 @@ struct DockItem {
         let title = WindowAccess.attribute(icon, kAXTitleAttribute) as? String
         let url = WindowAccess.attribute(icon, kAXURLAttribute) as? URL
         guard let app = runningApp(url: url, title: title), !app.isTerminated,
-              app.processIdentifier != getpid() else { return nil }
-        return DockItem(pid: app.processIdentifier, name: app.localizedName ?? title ?? "应用",
+              !app.isEqual(NSRunningApplication.current) else { return nil }
+        return DockItem(app: app, name: app.localizedName ?? title ?? "应用",
                         frame: flip(rect, top: top))
     }
 
