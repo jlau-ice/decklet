@@ -174,18 +174,22 @@ final class ThumbnailHistory {
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let pixels = data.assumingMemoryBound(to: UInt8.self)
-        var low = 255, high = 0
+        // Measure spatial variation within each channel. A uniform tinted
+        // surface can have different R, G and B values at every pixel.
+        var low = SIMD3<Int>(repeating: 255), high = SIMD3<Int>(repeating: 0)
         for y in 14..<56 {
             for x in 4..<76 {
                 let i = (y * w + x) * 4
                 for channel in 0..<3 {
                     let value = Int(pixels[i + channel])
-                    low = min(low, value)
-                    high = max(high, value)
+                    low[channel] = min(low[channel], value)
+                    high[channel] = max(high[channel], value)
+                    if high[channel] - low[channel] > 4 { return false }
                 }
-                if high - low > 4 { return false }
             }
         }
-        return high <= 52 || low >= 245
+        // Keep solid, saturated content such as a blue canvas.
+        let darkest = low.min(), brightest = high.max()
+        return brightest - darkest <= 24 && (brightest <= 80 || darkest >= 235)
     }
 }

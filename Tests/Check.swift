@@ -80,15 +80,23 @@ struct Check {
     @MainActor static func verifyHistory() {
         // Synthetic frames mimic a suspended Steam window and a Safari window
         // with a valid toolbar above a completely blank page.
-        func frame(_ gray: CGFloat, text: Bool = false) -> CGImage {
+        func frame(_ gray: CGFloat, text: Bool = false, tinted: Bool = false) -> CGImage {
             let c = CGContext(data: nil, width: 240, height: 120, bitsPerComponent: 8,
                               bytesPerRow: 960, space: CGColorSpaceCreateDeviceRGB(),
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            c.setFillColor(gray: gray, alpha: 1)
+            if tinted {
+                // Flat web view background from the minimized Clash Verge window.
+                c.setFillColor(red: 46/255, green: 48/255, blue: 61/255, alpha: 1)
+            } else {
+                c.setFillColor(gray: gray, alpha: 1)
+            }
             c.fill(CGRect(x: 0, y: 0, width: 240, height: 120))
             c.setFillColor(gray: 0.2, alpha: 1)
             if gray > 0 { c.fill(CGRect(x: 0, y: 102, width: 240, height: 18)) }
-            if text { c.fill(CGRect(x: 40, y: 40, width: 24, height: 3)) }
+            if text {
+                if tinted { c.setFillColor(gray: 0.7, alpha: 1) }
+                c.fill(CGRect(x: 40, y: 40, width: 24, height: 3))
+            }
             return c.makeImage()!
         }
         let black = frame(0), white = frame(1), dark = frame(0.14)
@@ -129,6 +137,19 @@ struct Check {
         precondition(history.preview(black, for: ref(13), onScreen: false) == nil)
         history.clear()
         print("PASS  blank body fallback, newest frame, live white page, identity, eviction and cleanup")
+
+        let tinted = frame(0, tinted: true)
+        let content = frame(0, text: true, tinted: true)
+        precondition(ThumbnailHistory.blankBody(tinted) && !ThumbnailHistory.blankBody(content))
+        precondition(history.preview(tinted, for: one, onScreen: false) == nil)
+        _ = history.preview(content, for: one, onScreen: false)
+        let fallback = history.preview(tinted, for: one, onScreen: false)
+        precondition(fallback?.cached == true && fallback?.image === content)
+        precondition(history.lastValid(for: one) === content)
+        let visible = history.preview(tinted, for: ref(mini: false), onScreen: true)
+        precondition(visible?.cached == false && visible?.image === tinted)
+        history.clear()
+        print("PASS  tinted blank, dark content, protected previous snapshot and visible solid window")
 
         // Steam has a minimize frame. Safari falls back to its last live
         // preview when WebKit has already stopped drawing at minimize time.
