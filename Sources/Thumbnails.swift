@@ -1,7 +1,7 @@
 import ScreenCaptureKit
 
 enum Thumbnails {
-    // One catalog per hover. Never capture a whole display or any other app.
+    // One catalog per preview or minimize gesture. Never capture a whole display or any other app.
     static func load(keys: [WindowKey], deliver: @escaping @MainActor (WindowKey, CGImage, Bool) -> Void) async {
         guard !keys.isEmpty, CGPreflightScreenCaptureAccess(),
               let catalog = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
@@ -93,17 +93,21 @@ final class ThumbnailHistory {
     }
 
     // Require the same AX object and content title as well as the owner and ID.
+    func lastValid(for ref: WindowRef) -> CGImage? {
+        guard let previous = entries.first(where: { $0.ref.key == ref.key }),
+              previous.expires > now, previous.ref.title == ref.title,
+              CFEqual(previous.ref.element, ref.element) else {
+            discard(ref.key)
+            return nil
+        }
+        return previous.image
+    }
+
     // A real page can be white. Never replace a live, visible window with history.
     func preview(_ image: CGImage, for ref: WindowRef, onScreen: Bool) -> (image: CGImage, cached: Bool)? {
         let blank = Self.blankBody(image)
         if (!onScreen || ref.minimized) && blank {
-            guard let previous = entries.first(where: { $0.ref.key == ref.key }),
-                  previous.expires > now, previous.ref.title == ref.title,
-                  CFEqual(previous.ref.element, ref.element) else {
-                discard(ref.key)
-                return nil
-            }
-            return (previous.image, true)
+            return lastValid(for: ref).map { ($0, true) }
         }
         discard(ref.key)
         if !blank {

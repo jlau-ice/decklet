@@ -4,6 +4,8 @@ import AppKit
 final class HoverController {
     private let panel = PreviewPanel()
     private let history = ThumbnailHistory()
+    private lazy var minimize = MinimizeCapture(history: history)
+    private var shortcutMonitor: Any?
     private var restoredPreview: Task<Void, Never>?
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -43,6 +45,8 @@ final class HoverController {
         if !value {
             if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
             if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+            if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+            shortcutMonitor = nil
             globalMonitor = nil
             localMonitor = nil
             clearPreviews()
@@ -51,7 +55,18 @@ final class HoverController {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                           .leftMouseDragged, .rightMouseDragged]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            if event.type == .leftMouseDown, let point = event.cgEvent?.location, AXIsProcessTrusted() {
+                self?.minimize.handle(.button(point))
+            }
             self?.handle(event)
+        }
+        // Observe the standard Command-M gesture without reading text,
+        // registering a hot key or intercepting the app's command.
+        shortcutMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 46, !event.isARepeat,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+                  AXIsProcessTrusted() else { return }
+            self?.minimize.handle(.shortcut)
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             self?.handle(event)
@@ -63,6 +78,7 @@ final class HoverController {
         reset()
         restoredPreview?.cancel()
         restoredPreview = nil
+        minimize.cancel()
         history.clear()
     }
 
@@ -188,6 +204,11 @@ final class HoverController {
             current = refs
             images?.cancel()
             guard canCapture else { history.clear(); return }
+            for ref in refs where ref.minimized {
+                if let cached = history.lastValid(for: ref) {
+                    panel.display(cached, for: ref.key, cached: true)
+                }
+            }
             images = Task { [panel, history] in
                 await Thumbnails.load(keys: refs.map(\.key)) { key, image, onScreen in
                     guard !Task.isCancelled, let ref = refs.first(where: { $0.key == key }),

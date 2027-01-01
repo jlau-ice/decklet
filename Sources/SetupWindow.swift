@@ -33,7 +33,7 @@ final class SetupWindow: NSWindow, NSWindowDelegate {
         separator.boxType = .separator
         root.addSubview(separator)
         row("cursorarrow.click.2", "辅助功能", "识别 Dock 图标，切换或关闭窗口", accessibility, 247, #selector(allowAX))
-        row("rectangle.dashed.badge.record", "屏幕录制", "生成缩略图，未开启时仅显示标题", recording, 179, #selector(allowScreen))
+        row("rectangle.dashed.badge.record", "屏幕录制", "预览和最小化时生成窗口缩略图", recording, 179, #selector(allowScreen))
         footnote.frame = NSRect(x: 32, y: 76, width: 386, height: 51)
         footnote.font = .systemFont(ofSize: 12)
         footnote.textColor = .secondaryLabelColor

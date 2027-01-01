@@ -18,6 +18,7 @@ struct Check {
             NSApp.setActivationPolicy(.accessory)
             Task { @MainActor in
                 await testTabGroups()
+                await testMinimizeCapture()
                 await testWindows()
                 NSApp.stop(nil)
                 NSApp.postEvent(NSEvent.otherEvent(with: .applicationDefined, location: .zero,
@@ -204,6 +205,48 @@ struct Check {
         items[0].orderFrontRegardless()
         await check([0,2,3])
         print("PASS  native tabs, same-frame independent windows, minimize, restore and detach")
+    }
+
+    @MainActor static func testMinimizeCapture() async {
+        guard CGPreflightScreenCaptureAccess() else { print("SKIP  minimize capture needs screen access"); return }
+        let w = NSWindow(contentRect: NSRect(x: 120, y: 100, width: 460, height: 240),
+                         styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = "Decklet · 最小化测试"
+        w.isReleasedWhenClosed = false
+        w.backgroundColor = .systemBlue
+        w.orderFrontRegardless()
+        defer { w.close() }
+        let key = WindowKey(pid: getpid(), number: CGWindowID(w.windowNumber))
+        func current() -> WindowRef {
+            WindowAccess.windows(pid: key.pid, appName: "测试").first { $0.key == key }!
+        }
+        let history = ThumbnailHistory()
+        let capture = MinimizeCapture(history: history)
+        defer { capture.cancel() }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let ref = current()
+        // A press released outside the yellow button never minimizes.
+        capture.capture(key, element: ref.element)
+        try? await Task.sleep(nanoseconds: 2_300_000_000)
+        precondition(history.lastValid(for: ref) == nil)
+        capture.capture(key, element: ref.element)
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        capture.cancel()
+        w.miniaturize(nil)
+        try? await Task.sleep(nanoseconds: 850_000_000)
+        precondition(current().minimized && history.lastValid(for: current()) == nil)
+        w.deminiaturize(nil)
+        try? await Task.sleep(nanoseconds: 750_000_000)
+        // Start the same single-window capture as the gesture, with no hover.
+        capture.capture(key, element: current().element)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        w.miniaturize(nil)
+        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        let mini = current()
+        precondition(mini.minimized && history.lastValid(for: mini) != nil)
+        history.clear()
+        precondition(history.lastValid(for: mini) == nil)
+        print("PASS  no-hover minimize capture, cancelled press, pause during capture and cache clear")
     }
 
     @MainActor static func testWindows() async {
