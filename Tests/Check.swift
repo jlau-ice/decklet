@@ -56,6 +56,13 @@ struct Check {
         precondition(!keys.isEmpty, "No eligible Steam helper window")
         for key in keys {
             precondition(key.pid != pid && WindowOwners.owns(key.pid, app: app))
+            if let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, key.number) as? [[String: Any]])?.first,
+               info[kCGWindowIsOnscreen as String] as? Bool == true,
+               let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+               let frame = CGRect(dictionaryRepresentation: bounds) {
+                let yellow = CGPoint(x: frame.minX + 38, y: frame.minY + 16)
+                precondition(MinimizeCapture.steamWindow(at: yellow, number: key.number) == key)
+            }
             if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
                 precondition(!WindowOwners.owns(key.pid, app: finder))
             }
@@ -126,6 +133,13 @@ struct Check {
     }
 
     @MainActor static func verifyLayout() {
+        for origin in [CGPoint(x: 247, y: 93), CGPoint(x: -1830, y: -144)] {
+            let frame = CGRect(origin: origin, size: CGSize(width: 1673, height: 914))
+            for x in [18, 38, 58] {
+                let p = CGPoint(x: origin.x + CGFloat(x), y: origin.y + 16)
+                precondition(MinimizeCapture.steamMinimizeButton(at: p, in: frame) == (x == 38))
+            }
+        }
         let desktop = CGRect(x: 0, y: 0, width: 1536, height: 1024)
         let item = CGRect(x: 600, y: 0, width: 48, height: 48)
         for size in [CGSize(width: 852, height: 584), CGSize(width: 1920, height: 1080),

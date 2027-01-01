@@ -56,7 +56,7 @@ final class HoverController {
                                           .leftMouseDragged, .rightMouseDragged]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             if event.type == .leftMouseDown, let point = event.cgEvent?.location, AXIsProcessTrusted() {
-                self?.minimize.handle(.button(point))
+                self?.minimize.mouseDown(at: point)
             }
             self?.handle(event)
         }

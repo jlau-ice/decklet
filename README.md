@@ -117,6 +117,8 @@ Tests/run.sh --desktop
 
 无法确认身份时会跳过该窗口。关闭操作通过原生关闭按钮完成，不发送 ⌘W，也不会强制退出应用。
 
+[最小化取图](Sources/MinimizeCapture.swift) 优先识别系统的最小化按钮和 ⌘M。Steam 的自绘按钮没有独立的辅助功能标识，因此还会核对 Steam Helper 的窗口归属和点击位置。若 Steam 调整标题栏布局，需要重新验证这一处。
+
 窗口识别和最小化标签分组依赖动态加载的非公开接口 `_AXUIElementGetWindow`、`SLSMainConnectionID` 和 `SLSCopySpacesForWindows`。桌面归属不可用时会保留原窗口列表。升级 macOS 后需要重新验证这些行为。
 
 </details>
