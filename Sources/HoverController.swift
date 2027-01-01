@@ -3,6 +3,8 @@ import AppKit
 @MainActor
 final class HoverController {
     private let panel = PreviewPanel()
+    private let history = ThumbnailHistory()
+    private var restoredPreview: Task<Void, Never>?
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var timer: Timer?
@@ -25,9 +27,11 @@ final class HoverController {
         NotificationCenter.default.addObserver(self, selector: #selector(reset),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification] {
-            workspace.addObserver(self, selector: #selector(reset), name: name, object: nil)
+        workspace.addObserver(self, selector: #selector(reset),
+                              name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.screensDidSleepNotification] {
+            workspace.addObserver(self, selector: #selector(clearPreviews), name: name, object: nil)
         }
         workspace.addObserver(self, selector: #selector(appExited(_:)),
                               name: NSWorkspace.didTerminateApplicationNotification, object: nil)
@@ -41,7 +45,7 @@ final class HoverController {
             if let localMonitor { NSEvent.removeMonitor(localMonitor) }
             globalMonitor = nil
             localMonitor = nil
-            reset()
+            clearPreviews()
             return
         }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
@@ -55,8 +59,16 @@ final class HoverController {
         }
     }
 
+    @objc private func clearPreviews() {
+        reset()
+        restoredPreview?.cancel()
+        restoredPreview = nil
+        history.clear()
+    }
+
     @objc private func appExited(_ note: Notification) {
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        history.remove(pid: app.processIdentifier)
         if app == active?.app || app == candidate?.app ||
            current.contains(where: { $0.key.pid == app.processIdentifier }) { reset() }
     }
@@ -170,14 +182,17 @@ final class HoverController {
             let labelWidth = (item.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14)]).width
             let layout = PreviewLayout(count: refs.count, icon: item.frame, screen: screen.frame,
                                        visible: screen.visibleFrame, windowSize: tallest, dockLabelWidth: labelWidth)
-            panel.show(refs, icon: item.app.icon, layout: layout, preserving: refresh)
+            let canCapture = CGPreflightScreenCaptureAccess()
+            panel.show(refs, icon: item.app.icon, layout: layout, preserving: refresh && canCapture)
             lastInside = clock
             current = refs
             images?.cancel()
-            images = Task { [panel] in
-                await Thumbnails.load(keys: refs.map(\.key)) { key, image in
-                    guard !Task.isCancelled else { return }
-                    panel.display(image, for: key)
+            guard canCapture else { history.clear(); return }
+            images = Task { [panel, history] in
+                await Thumbnails.load(keys: refs.map(\.key)) { key, image, onScreen in
+                    guard !Task.isCancelled, let ref = refs.first(where: { $0.key == key }),
+                          let preview = history.preview(image, for: ref, onScreen: onScreen) else { return }
+                    panel.display(preview.image, for: key, cached: preview.cached)
                 }
             }
         }
@@ -186,6 +201,7 @@ final class HoverController {
     private func perform(_ action: WindowAction, _ ref: WindowRef) {
         guard !busy, let item = active,
               current.contains(where: { $0.key == ref.key && CFEqual($0.element, ref.element) }) else { return }
+        restoredPreview?.cancel()
         if action == .focus { reset() }
         busy = true
         cancelProbe()
@@ -197,11 +213,31 @@ final class HoverController {
             if action == .focus && ok {
                 try? await Task.sleep(nanoseconds: 110_000_000)
                 await Task.detached(priority: .userInitiated) { WindowAccess.confirmFocus(ref, for: item.app) }.value
+                if enabled && ref.minimized { rememberRestoredWindow(ref, app: item.app) }
             } else if action == .close {
+                if ok { history.discard(ref.key) }
                 try? await Task.sleep(nanoseconds: 190_000_000)
                 if active?.app == item.app, panel.isVisible { showWindows(item, refresh: true) }
             }
             busy = false
+        }
+    }
+
+    // A first hover may have found an already blank minimized window. Give
+    // the exact window the user chose time to finish its restore animation.
+    private func rememberRestoredWindow(_ ref: WindowRef, app: NSRunningApplication) {
+        restoredPreview = Task { [history] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled, !app.isTerminated,
+                  app.isActive || NSRunningApplication(processIdentifier: ref.key.pid)?.isActive == true else { return }
+            let restored = await Task.detached(priority: .utility) {
+                WindowAccess.isRestored(ref, for: app)
+            }.value
+            guard restored, !Task.isCancelled else { return }
+            await Thumbnails.load(keys: [ref.key]) { _, image, onScreen in
+                guard !Task.isCancelled, onScreen else { return }
+                _ = history.preview(image, for: ref, onScreen: true)
+            }
         }
     }
 

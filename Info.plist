@@ -8,7 +8,7 @@
     <key>CFBundleName</key><string>Decklet</string>
     <key>CFBundleDisplayName</key><string>Decklet</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>CFBundleShortVersionString</key><string>0.2.2</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -16,6 +16,6 @@
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>仅在悬停时为该应用生成窗口缩略图，图像只保留在本机内存中。</string>
+    <string>悬停预览和点击卡片恢复窗口时获取缩略图，最近的有效图像仅在本机内存中保留最多 10 分钟。</string>
 </dict>
 </plist>

@@ -7,6 +7,7 @@ struct Check {
         let _ = NSApplication.shared
         precondition(WindowAccess.available)
         precondition(WindowAccess.windows(pid: -1, appName: "invalid").isEmpty)
+        verifyHistory()
         verifyLayout()
         print("PASS  placement, grid, edge clamping, safe pointer path")
         if CommandLine.arguments.contains("--steam") {
@@ -66,6 +67,61 @@ struct Check {
         } else {
             print("SKIP  Steam AX enumeration needs accessibility permission for the test runner")
         }
+    }
+
+    @MainActor static func verifyHistory() {
+        // Synthetic frames mimic a suspended Steam window and a Safari window
+        // with a valid toolbar above a completely blank page.
+        func frame(_ gray: CGFloat, text: Bool = false) -> CGImage {
+            let c = CGContext(data: nil, width: 240, height: 120, bitsPerComponent: 8,
+                              bytesPerRow: 960, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.setFillColor(gray: gray, alpha: 1)
+            c.fill(CGRect(x: 0, y: 0, width: 240, height: 120))
+            c.setFillColor(gray: 0.2, alpha: 1)
+            if gray > 0 { c.fill(CGRect(x: 0, y: 102, width: 240, height: 18)) }
+            if text { c.fill(CGRect(x: 40, y: 40, width: 24, height: 3)) }
+            return c.makeImage()!
+        }
+        let black = frame(0), white = frame(1), dark = frame(0.14)
+        let first = frame(1, text: true), second = frame(0.76, text: true)
+        let ax = AXUIElementCreateApplication(getpid())
+        func ref(_ number: CGWindowID = 1, title: String = "A", element: AXUIElement? = nil,
+                 mini: Bool = true) -> WindowRef {
+            WindowRef(key: WindowKey(pid: getpid(), number: number), element: element ?? ax, title: title,
+                      minimized: mini, closable: false)
+        }
+        let history = ThumbnailHistory()
+        let one = ref()
+        func remember(_ image: CGImage = first, _ number: CGWindowID = 1) {
+            let result = history.preview(image, for: ref(number, mini: false), onScreen: true)
+            precondition(result?.cached == false && result?.image === image)
+        }
+        precondition(history.preview(black, for: one, onScreen: false) == nil)
+        remember()
+        for empty in [black, white, dark, black] {
+            let p = history.preview(empty, for: one, onScreen: false)
+            precondition(p?.cached == true && p?.image === first)
+        }
+        remember(second)
+        precondition(history.preview(white, for: one, onScreen: false)?.image === second)
+        precondition(history.preview(black, for: ref(2), onScreen: false) == nil)
+        precondition(history.preview(black, for: ref(title: "B"), onScreen: false) == nil)
+        remember()
+        let other = AXUIElementCreateSystemWide()
+        precondition(history.preview(black, for: ref(element: other), onScreen: false) == nil)
+        remember()
+        let live = history.preview(white, for: ref(mini: false), onScreen: true)
+        precondition(live?.cached == false && live?.image === white)
+        for id in 1...13 { remember(first, CGWindowID(id)) }
+        precondition(history.preview(black, for: one, onScreen: false) == nil)
+        precondition(history.preview(black, for: ref(13), onScreen: false)?.cached == true)
+        history.remove(pid: getpid())
+        precondition(history.preview(black, for: ref(13), onScreen: false) == nil)
+        remember()
+        history.clear()
+        precondition(history.preview(black, for: one, onScreen: false) == nil)
+        print("PASS  blank body fallback, newest frame, live white page, identity, eviction and cleanup")
     }
 
     @MainActor static func verifyLayout() {
@@ -183,7 +239,7 @@ struct Check {
         print("PASS  preview above Dock and below system menus")
         var received = Set<WindowKey>()
         if CGPreflightScreenCaptureAccess() {
-            await Thumbnails.load(keys: keys) { key, image in
+            await Thumbnails.load(keys: keys) { key, image, _ in
                 precondition(keys.contains(key) && image.width > 48 && image.height > 48)
                 var pixel = [UInt8](repeating: 0, count: 4)
                 pixel.withUnsafeMutableBytes { bytes in
@@ -242,6 +298,8 @@ struct Check {
         // Same-process AX calls run NSWindow methods synchronously.
         let wrong = WindowRef(key: a.key, element: b.element, title: a.title, minimized: false, closable: true)
         precondition(!WindowAccess.perform(.close, on: wrong))
+        precondition(!WindowAccess.isRestored(wrong, for: .current))
+        precondition(WindowAccess.isRestored(a, for: .current))
         if let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
             precondition(!WindowAccess.perform(.close, on: b, for: dock))
             precondition(pair[front].isVisible)

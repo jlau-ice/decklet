@@ -139,7 +139,10 @@ final class PreviewPanel: NSPanel {
                             height: layout.rect(max(0, windows.count - 1)).maxY)
         for (index, ref) in windows.enumerated() {
             let card = PreviewCard(ref, frame: layout.rect(index), icon: icon)
-            if let image = previous[ref.key]?.thumbnail { card.setThumbnail(image) }
+            if let old = previous[ref.key], let image = old.thumbnail,
+               old.ref.title == ref.title, CFEqual(old.ref.element, ref.element) {
+                card.setThumbnail(image, cached: old.cached)
+            }
             card.action = { [weak self] operation in self?.onAction?(operation, ref) }
             cards[ref.key] = card
             grid.addSubview(card)
@@ -149,8 +152,8 @@ final class PreviewPanel: NSPanel {
         invalidateShadow()
     }
 
-    func display(_ image: CGImage, for key: WindowKey) {
-        cards[key]?.setThumbnail(NSImage(cgImage: image, size: .zero))
+    func display(_ image: CGImage, for key: WindowKey, cached: Bool = false) {
+        cards[key]?.setThumbnail(NSImage(cgImage: image, size: .zero), cached: cached)
     }
 
     func dismiss() {
@@ -164,14 +167,16 @@ private final class PreviewCard: NSView {
     private let picture = NSImageView()
     private let outline = NSView()
     private let closeIcon = NSImageView()
-    private let canClose: Bool
+    let ref: WindowRef
+    private let label = NSTextField(labelWithString: "")
+    private(set) var cached = false
     private var pressed: WindowAction?
     var action: ((WindowAction) -> Void)?
     private(set) var thumbnail: NSImage?
     private var tracking: NSTrackingArea?
 
     init(_ ref: WindowRef, frame: CGRect, icon: NSImage?) {
-        canClose = ref.closable
+        self.ref = ref
         super.init(frame: frame)
         wantsLayer = true
         let caption = PreviewLayout.caption
@@ -193,7 +198,7 @@ private final class PreviewCard: NSView {
         let appIcon = NSImageView(frame: NSRect(x: 3, y: 1, width: 18, height: 18))
         appIcon.image = icon
         addSubview(appIcon)
-        let label = NSTextField(labelWithString: ref.title)
+        label.stringValue = ref.title
         label.frame = NSRect(x: 25, y: 2, width: bounds.width - (ref.minimized ? 47 : 30), height: 16)
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.lineBreakMode = .byTruncatingMiddle
@@ -204,7 +209,7 @@ private final class PreviewCard: NSView {
             mini.contentTintColor = .secondaryLabelColor
             addSubview(mini)
         }
-        if canClose {
+        if ref.closable {
             closeIcon.frame = NSRect(x: 5, y: bounds.height - 24, width: 19, height: 19)
             closeIcon.wantsLayer = true
             closeIcon.layer?.cornerRadius = 9.5
@@ -225,8 +230,11 @@ private final class PreviewCard: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func accessibilityPerformPress() -> Bool { action?(.focus); return true }
 
-    func setThumbnail(_ image: NSImage) {
+    func setThumbnail(_ image: NSImage, cached: Bool) {
         thumbnail = image
+        self.cached = cached
+        label.stringValue = cached ? "快照 · " + ref.title : ref.title
+        toolTip = cached || label.intrinsicContentSize.width > label.frame.width ? label.stringValue : nil
         let area = NSRect(x: 0, y: PreviewLayout.caption, width: bounds.width,
                           height: bounds.height - PreviewLayout.caption)
         let size = image.size
@@ -251,7 +259,7 @@ private final class PreviewCard: NSView {
     private func operation(_ event: NSEvent) -> WindowAction? {
         let point = convert(event.locationInWindow, from: nil)
         guard visibleRect.contains(point) else { return nil }
-        return canClose && closeIcon.frame.insetBy(dx: -3, dy: -3).contains(point) ? .close : .focus
+        return ref.closable && closeIcon.frame.insetBy(dx: -3, dy: -3).contains(point) ? .close : .focus
     }
     private func highlight(_ op: WindowAction?) {
         outline.layer?.borderWidth = op == nil ? 0.5 : 1.5

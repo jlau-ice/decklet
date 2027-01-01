@@ -48,6 +48,13 @@ enum WindowAccess {
         return WindowKey(pid: pid, number: number)
     }
 
+    static func isRestored(_ ref: WindowRef, for app: NSRunningApplication) -> Bool {
+        guard WindowOwners.owns(ref.key.pid, app: app), key(of: ref.element) == ref.key,
+              attribute(ref.element, kAXMinimizedAttribute) as? Bool == false,
+              let title = attribute(ref.element, kAXTitleAttribute) as? String else { return false }
+        return title.trimmingCharacters(in: .whitespacesAndNewlines) == ref.title
+    }
+
     private static func closeButton(_ window: AXUIElement) -> AXUIElement? {
         guard let button = child(window, kAXCloseButtonAttribute),
               attribute(button, kAXEnabledAttribute) as? Bool != false else { return nil }
