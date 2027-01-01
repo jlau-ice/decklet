@@ -10,7 +10,7 @@ struct WindowRef {
     let key: WindowKey
     let element: AXUIElement
     let title: String
-    let minimized: Bool
+    var minimized: Bool
     let closable: Bool
     var size: CGSize?
 }
@@ -46,6 +46,13 @@ enum WindowAccess {
         guard AXUIElementGetPid(element, &pid) == .success,
               windowNumber?(element, &number) == .success, number != 0 else { return nil }
         return WindowKey(pid: pid, number: number)
+    }
+
+    // A timeout or a busy helper tells us nothing about the window's state.
+    static func minimizationEnded(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &value)
+        return status == .invalidUIElement || (status == .success && value as? Bool == false)
     }
 
     static func isRestored(_ ref: WindowRef, for app: NSRunningApplication) -> Bool {

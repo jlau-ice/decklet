@@ -99,7 +99,8 @@ struct Check {
             WindowRef(key: WindowKey(pid: getpid(), number: number), element: element ?? ax, title: title,
                       minimized: mini, closable: false)
         }
-        let history = ThumbnailHistory()
+        var time: TimeInterval = 0
+        let history = ThumbnailHistory(now: { time })
         let one = ref()
         func remember(_ image: CGImage = first, _ number: CGWindowID = 1) {
             let result = history.preview(image, for: ref(number, mini: false), onScreen: true)
@@ -126,10 +127,34 @@ struct Check {
         precondition(history.preview(black, for: ref(13), onScreen: false)?.cached == true)
         history.remove(pid: getpid())
         precondition(history.preview(black, for: ref(13), onScreen: false) == nil)
+        history.clear()
+        print("PASS  blank body fallback, newest frame, live white page, identity, eviction and cleanup")
+
+        // Steam has a minimize frame. Safari falls back to its last live
+        // preview when WebKit has already stopped drawing at minimize time.
+        let steam = ref(21), safari = ref(22)
+        _ = history.preview(first, for: steam, onScreen: false)
+        remember(second, 22)
+        precondition(history.lastValid(for: safari) === second)
+        for id in 30...45 { remember(first, CGWindowID(id)) }
+        history.remove(pid: -1)
+        history.remove(pid: 0)
+        history.remove(pid: getpid() + 1)
+        precondition(history.lastValid(for: ref(45, mini: false)) === first)
+        time += 86_400
+        precondition(history.lastValid(for: ref(45, mini: false)) == nil)
+        precondition(history.preview(black, for: steam, onScreen: false)?.image === first)
+        precondition(history.preview(white, for: safari, onScreen: false)?.image === second)
+        history.didRestore(steam.key)
+        precondition(history.lastValid(for: steam) == nil)
+        _ = history.preview(second, for: steam, onScreen: false)
+        precondition(history.lastValid(for: steam) === second)
+        history.discard(steam.key)
+        precondition(history.lastValid(for: steam) == nil && history.lastValid(for: safari) === second)
         remember()
         history.clear()
-        precondition(history.preview(black, for: one, onScreen: false) == nil)
-        print("PASS  blank body fallback, newest frame, live white page, identity, eviction and cleanup")
+        precondition(history.lastValid(for: one) == nil && history.lastValid(for: safari) == nil)
+        print("PASS  simulated 24 hours, 16 other previews, invalid PIDs, restore, close and pause")
     }
 
     @MainActor static func verifyLayout() {
@@ -257,10 +282,26 @@ struct Check {
         w.miniaturize(nil)
         try? await Task.sleep(nanoseconds: 1_400_000_000)
         let mini = current()
-        precondition(mini.minimized && history.lastValid(for: mini) != nil)
-        history.clear()
+        precondition(mini.minimized)
+        let snapshot = history.lastValid(for: mini)!
+        await history.pruneMinimized()
+        precondition(history.lastValid(for: mini) != nil)
+        w.deminiaturize(nil)
+        try? await Task.sleep(nanoseconds: 750_000_000)
+        await history.pruneMinimized()
         precondition(history.lastValid(for: mini) == nil)
-        print("PASS  no-hover minimize capture, cancelled press, pause during capture and cache clear")
+        print("PASS  no-hover minimize capture, cancelled press, pause during capture and external restore")
+        w.miniaturize(nil)
+        try? await Task.sleep(nanoseconds: 750_000_000)
+        let closing = current()
+        precondition(closing.minimized)
+        _ = history.preview(snapshot, for: closing, onScreen: false)
+        precondition(history.lastValid(for: closing) != nil)
+        w.close()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        await history.pruneMinimized()
+        precondition(history.lastValid(for: closing) == nil)
+        print("PASS  external close releases the minimized snapshot")
     }
 
     @MainActor static func testWindows() async {

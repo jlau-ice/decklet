@@ -113,10 +113,6 @@ final class MinimizeCapture {
                 if !ThumbnailHistory.blankBody(image) { frame = image }
             }
             guard !Task.isCancelled else { return }
-            guard let frame else {
-                log.info("No usable minimize frame for window \(key.number, privacy: .public)")
-                return
-            }
             guard let (element, title) = await identity.value, !Task.isCancelled else {
                 log.info("Window identity unavailable for minimize \(key.number, privacy: .public)")
                 return
@@ -136,8 +132,14 @@ final class MinimizeCapture {
                 guard !Task.isCancelled else { return }
                 guard let ref else { continue }
                 guard title?.isEmpty != false || title == ref.title, CGPreflightScreenCaptureAccess() else { return }
-                _ = history.preview(frame, for: ref, onScreen: false)
-                log.info("Stored minimized window \(key.number, privacy: .public)")
+                if let frame {
+                    _ = history.preview(frame, for: ref, onScreen: false)
+                    log.info("Stored minimized window \(key.number, privacy: .public)")
+                } else if history.lastValid(for: ref) != nil {
+                    log.info("Kept previous preview for minimized window \(key.number, privacy: .public)")
+                } else {
+                    log.info("No usable minimize frame for window \(key.number, privacy: .public)")
+                }
                 return
             }
             log.info("Minimize not confirmed for window \(key.number, privacy: .public)")

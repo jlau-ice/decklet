@@ -204,13 +204,18 @@ final class HoverController {
             current = refs
             images?.cancel()
             guard canCapture else { history.clear(); return }
-            for ref in refs where ref.minimized {
-                if let cached = history.lastValid(for: ref) {
+            var requested: [WindowKey] = []
+            for ref in refs {
+                if ref.minimized, let cached = history.lastValid(for: ref) {
                     panel.display(cached, for: ref.key, cached: true)
+                } else {
+                    if !ref.minimized { history.didRestore(ref.key) }
+                    requested.append(ref.key)
                 }
             }
+            guard !requested.isEmpty else { return }
             images = Task { [panel, history] in
-                await Thumbnails.load(keys: refs.map(\.key)) { key, image, onScreen in
+                await Thumbnails.load(keys: requested) { key, image, onScreen in
                     guard !Task.isCancelled, let ref = refs.first(where: { $0.key == key }),
                           let preview = history.preview(image, for: ref, onScreen: onScreen) else { return }
                     panel.display(preview.image, for: key, cached: preview.cached)
@@ -255,9 +260,12 @@ final class HoverController {
                 WindowAccess.isRestored(ref, for: app)
             }.value
             guard restored, !Task.isCancelled else { return }
+            history.didRestore(ref.key)
+            var live = ref
+            live.minimized = false
             await Thumbnails.load(keys: [ref.key]) { _, image, onScreen in
                 guard !Task.isCancelled, onScreen else { return }
-                _ = history.preview(image, for: ref, onScreen: true)
+                _ = history.preview(image, for: live, onScreen: true)
             }
         }
     }

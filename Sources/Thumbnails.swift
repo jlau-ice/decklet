@@ -55,51 +55,101 @@ enum Thumbnails {
 @MainActor
 final class ThumbnailHistory {
     private struct Entry {
+        let id = UUID()
         let ref: WindowRef
         let image: CGImage
-        let expires: TimeInterval
+        let expires: TimeInterval?
     }
     private var entries: [Entry] = []
     private var expiry: Timer?
-    private let lifetime: TimeInterval = 600
-    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var monitor: Task<Void, Never>?
+    private let now: () -> TimeInterval
+
+    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
+    }
 
     func clear() {
         entries.removeAll()
         expiry?.invalidate()
         expiry = nil
+        monitor?.cancel()
+        monitor = nil
     }
 
     func remove(pid: pid_t) {
-        if pid <= 0 { clear() }
-        else { entries.removeAll { $0.ref.key.pid == pid } }
+        // An unrelated application can exit with an unknown process ID.
+        guard pid > 0 else { return }
+        entries.removeAll { $0.ref.key.pid == pid }
     }
 
     func discard(_ key: WindowKey) {
         entries.removeAll { $0.ref.key == key }
     }
 
+    func didRestore(_ key: WindowKey) {
+        entries.removeAll { $0.ref.key == key && $0.ref.minimized }
+    }
+
     private func scheduleExpiry() {
-        guard expiry == nil, let first = entries.first else { return }
-        expiry = Timer.scheduledTimer(withTimeInterval: max(0.01, first.expires - now), repeats: false) { [weak self] _ in
+        guard expiry == nil, let deadline = entries.first(where: { !$0.ref.minimized })?.expires else { return }
+        expiry = Timer.scheduledTimer(withTimeInterval: max(0.01, deadline - now()), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.expiry = nil
-                let time = self.now
-                self.entries.removeAll { $0.expires <= time }
+                let time = self.now()
+                self.entries.removeAll { ($0.expires ?? .infinity) <= time }
                 self.scheduleExpiry()
             }
+        }
+    }
+
+    // A window can be restored or closed outside Decklet. Check only its AX
+    // state, never take another screenshot or hold the images across the await.
+    func pruneMinimized() async {
+        let candidates = entries.filter { $0.ref.minimized }.map { ($0.id, $0.ref.element) }
+        guard !candidates.isEmpty else { return }
+        let ended = await Task.detached(priority: .utility) {
+            Set(candidates.compactMap { id, element in
+                WindowAccess.minimizationEnded(element) ? id : nil
+            })
+        }.value
+        // The same window may have been minimized again while AX was busy.
+        entries.removeAll { ended.contains($0.id) }
+    }
+
+    private func remember(_ image: CGImage, for ref: WindowRef) {
+        discard(ref.key)
+        if ref.minimized {
+            entries.append(Entry(ref: ref, image: image, expires: nil))
+            guard monitor == nil else { return }
+            monitor = Task { [weak self] in
+                while self?.entries.contains(where: { $0.ref.minimized }) == true {
+                    do { try await Task.sleep(nanoseconds: 30_000_000_000) }
+                    catch { return }
+                    await self?.pruneMinimized()
+                    if Task.isCancelled { return }
+                }
+                self?.monitor = nil
+            }
+        } else {
+            let recent = entries.indices.filter { !entries[$0].ref.minimized }
+            if recent.count >= 12 { entries.remove(at: recent[0]) }
+            entries.append(Entry(ref: ref, image: image, expires: now() + 600))
+            scheduleExpiry()
         }
     }
 
     // Require the same AX object and content title as well as the owner and ID.
     func lastValid(for ref: WindowRef) -> CGImage? {
         guard let previous = entries.first(where: { $0.ref.key == ref.key }),
-              previous.expires > now, previous.ref.title == ref.title,
+              (previous.expires ?? .infinity) > now(), previous.ref.title == ref.title,
+              !previous.ref.minimized || ref.minimized,
               CFEqual(previous.ref.element, ref.element) else {
             discard(ref.key)
             return nil
         }
+        if ref.minimized && !previous.ref.minimized { remember(previous.image, for: ref) }
         return previous.image
     }
 
@@ -109,12 +159,8 @@ final class ThumbnailHistory {
         if (!onScreen || ref.minimized) && blank {
             return lastValid(for: ref).map { ($0, true) }
         }
-        discard(ref.key)
-        if !blank {
-            if entries.count >= 12 { entries.removeFirst() }
-            entries.append(Entry(ref: ref, image: image, expires: now + lifetime))
-            scheduleExpiry()
-        }
+        if blank { discard(ref.key) }
+        else { remember(image, for: ref) }
         return (image, false)
     }
 
